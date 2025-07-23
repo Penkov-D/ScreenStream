@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">ScreenStream</string>
+    <string name="notifications_permission_not_granted">Notifications permission not granted.</string>
+</resources>
