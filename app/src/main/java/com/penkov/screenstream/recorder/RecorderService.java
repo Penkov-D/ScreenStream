@@ -6,6 +6,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaFormat;
 import android.media.MediaRecorder;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
@@ -17,8 +20,12 @@ import android.view.Surface;
 import androidx.core.app.NotificationCompat;
 
 import com.penkov.screenstream.notifications.NotificationChannelHelper;
+import com.penkov.screenstream.transmitter.Frame;
+import com.penkov.screenstream.transmitter.FrameBuffer;
+import com.penkov.screenstream.transmitter.VideoServerManager;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 
 public class RecorderService extends Service
 {
@@ -34,7 +41,6 @@ public class RecorderService extends Service
     public static final String EXTRA_DISPLAY_DPI = "display_dpi";
 
     private MediaProjection mediaProjection;
-    private MediaRecorder mediaRecorder;
     private VirtualDisplay virtualDisplay;
 
     private static final int MISSED_VALUE = -1;
@@ -90,24 +96,21 @@ public class RecorderService extends Service
                 (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         mediaProjection = projectionManager.getMediaProjection(resultCode, data);
 
-        mediaRecorder = new MediaRecorder();
-        // mediaRecorder.setAudioSource(MediaRecorder.AudioSource.MIC);
-        mediaRecorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
-        mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-        mediaRecorder.setOutputFile(getExternalFilesDir(null) + "/screen_record.mp4");
-        mediaRecorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
-        // mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-        mediaRecorder.setVideoSize(this.mWidth, this.mHeight);
-        mediaRecorder.setVideoFrameRate(30);
-        mediaRecorder.setVideoEncodingBitRate(8 * 1000 * 1000);
 
+        MediaCodec mediaCodec;
         try {
-            mediaRecorder.prepare();
+            mediaCodec = MediaCodec.createEncoderByType("video/avc");
         } catch (IOException e) {
-            e.printStackTrace();
-            stopSelf();
-            return;
+            throw new RuntimeException(e);
         }
+
+        MediaFormat format = MediaFormat.createVideoFormat("video/avc", mWidth, mHeight);
+        format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+        format.setInteger(MediaFormat.KEY_BIT_RATE, 3 * 1000 * 1000); // 5Mbps
+        format.setInteger(MediaFormat.KEY_FRAME_RATE, 20);
+        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1); // 1 sec I-frame
+
+        mediaCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
 
         mediaProjection.registerCallback(
                 new MediaProjection.Callback() {
@@ -120,7 +123,7 @@ public class RecorderService extends Service
                 }, null
         );
 
-        Surface surface = mediaRecorder.getSurface();
+        Surface surface = mediaCodec.createInputSurface();
         virtualDisplay = mediaProjection.createVirtualDisplay(
                 "ScreenRecord",
                 this.mWidth,
@@ -132,16 +135,51 @@ public class RecorderService extends Service
                 null
         );
 
-        mediaRecorder.start();
+        mediaCodec.start();
+
+        new Thread(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
+
+                        VideoServerManager manager = VideoServerManager.getInstance();
+
+                        manager.startServer(8000);
+                        FrameBuffer buffer = manager.getFrameBuffer();
+
+                        while (true) {
+                            int index = mediaCodec.dequeueOutputBuffer(bufferInfo, 10000);
+                            if (index >= 0) {
+                                ByteBuffer encodedData = mediaCodec.getOutputBuffer(index);
+                                if (encodedData != null && bufferInfo.size > 0) {
+                                    // 🔥 This is your real-time compressed frame (H.264)
+                                    byte[] frame = new byte[bufferInfo.size];
+                                    encodedData.get(frame);
+
+                                    buffer.addFrame(
+                                            new Frame(
+                                                    frame,
+                                                    0,
+                                                    frame.length,
+                                                    true
+                                            )
+                                    );
+
+                                    // TODO: send over network, write to stream, etc.
+                                    Log.i(TAG, "Frame size: " + frame.length + " Buffer size: " + buffer.getBufferSize());
+                                }
+
+                                mediaCodec.releaseOutputBuffer(index, false);
+                            }
+                        }
+                    }
+                }
+        ).start();
     }
 
     private void stopRecording() {
         if (virtualDisplay != null) virtualDisplay.release();
-        if (mediaRecorder != null) {
-            mediaRecorder.stop();
-            mediaRecorder.reset();
-            mediaRecorder.release();
-        }
         if (mediaProjection != null) mediaProjection.stop();
     }
 

@@ -91,8 +91,8 @@ public class MainActivity extends AppCompatActivity
             serviceIntent.setAction(RecorderService.ACTION_START);
             serviceIntent.putExtra(RecorderService.EXTRA_RESULT_CODE, resultCode);
             serviceIntent.putExtra(RecorderService.EXTRA_DATA, data);
-            serviceIntent.putExtra(RecorderService.EXTRA_DISPLAY_WIDTH, displayMetrics.widthPixels);
-            serviceIntent.putExtra(RecorderService.EXTRA_DISPLAY_HEIGHT, displayMetrics.heightPixels);
+            serviceIntent.putExtra(RecorderService.EXTRA_DISPLAY_WIDTH, 720  /*displayMetrics.widthPixels*/);
+            serviceIntent.putExtra(RecorderService.EXTRA_DISPLAY_HEIGHT, 1280 /*displayMetrics.heightPixels*/);
             serviceIntent.putExtra(RecorderService.EXTRA_DISPLAY_DPI, displayMetrics.densityDpi);
             startForegroundService(serviceIntent);
         }
